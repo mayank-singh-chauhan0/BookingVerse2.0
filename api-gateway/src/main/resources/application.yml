@@ -1,0 +1,144 @@
+# ---------------------------------------------------------------------------
+# API Gateway configuration
+#
+# Every ${NAME:default} value can be overridden with an environment variable.
+# The defaults work when you run the gateway from your IDE on Windows with the
+# infrastructure running in Docker. docker-compose.yml overrides them when the
+# gateway itself runs inside Docker.
+# ---------------------------------------------------------------------------
+server:
+  port: 8080
+  shutdown: graceful   # finish in-flight requests before stopping (important for rolling deploys)
+
+spring:
+  application:
+    name: api-gateway
+  config:
+    # Tracing, metrics and Kafka observation settings shared by all services (common-lib)
+    import: classpath:flashseat-observability.yml
+
+  # Redis: rate-limit buckets + "is this show high-demand?" (the waiting room's keys)
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      # A dead Redis must not stall every request; the filters handle the error. Not shorter:
+      # at 500 ms a fully loaded gateway (too busy to READ Redis's instant answer in time)
+      # turned good bookings into 503s (Stage 8).
+      timeout: 2s
+
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # Must EXACTLY match the "iss" claim inside tokens issued by Keycloak.
+          issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8180/realms/flashseat}
+          # Where to download Keycloak's public signing keys. Set separately from
+          # issuer-uri so that, inside Docker, we can fetch keys from "keycloak:8080"
+          # while tokens still say "localhost:8180" (see docs/stages/01-foundation.md).
+          jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://localhost:8180/realms/flashseat/protocol/openid-connect/certs}
+
+  cloud:
+    gateway:
+      server:
+        webflux:
+          httpclient:
+            # Milliseconds. A service that can't be reached should fail fast; the default is
+            # 30 s, in which requests pile up in the gateway. (No response-timeout: SSE
+            # streams stay open for minutes.)
+            connect-timeout: 2000
+
+          # Filters applied to EVERY route below.
+          default-filters:
+            # Token-bucket rate limit per user (or per IP when anonymous), stored
+            # in Redis so it holds across all gateway instances. Over the limit = 429.
+            # See RateLimitConfig for the key resolver and the reasoning.
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: ${FLASHSEAT_RATE_LIMIT_PER_SECOND:10}  # steady requests/second
+                redis-rate-limiter.burstCapacity: ${FLASHSEAT_RATE_LIMIT_BURST:20}       # short bursts allowed
+                redis-rate-limiter.requestedTokens: 1                                    # each request costs 1
+                key-resolver: "#{@userOrIpKeyResolver}"
+
+          # Routes: "requests matching these paths go to this service".
+          # The FIRST matching route wins, so specific routes come before general ones.
+          routes:
+            # Creating a booking: the only call the waiting room guards. It must sit
+            # above the general booking-service route, which matches the same path.
+            - id: booking-create
+              uri: ${BOOKING_SERVICE_URI:http://localhost:8084}
+              predicates:
+                - Path=/api/bookings
+                - Method=POST
+              filters:
+                # Read the body into memory so WaitingRoom can look at showId
+                # (a request body is a stream: without this it could be read only once).
+                - name: CacheRequestBody
+                  args:
+                    bodyClass: java.lang.String
+                # High-demand show? Then require a valid X-Admission-Token.
+                - WaitingRoom
+
+            - id: event-catalog-service
+              uri: ${CATALOG_SERVICE_URI:http://localhost:8081}
+              predicates:
+                - Path=/api/events/**,/api/venues/**
+
+            - id: inventory-service
+              uri: ${INVENTORY_SERVICE_URI:http://localhost:8083}
+              predicates:
+                - Path=/api/shows/*/seats/**
+
+            - id: waiting-room-service
+              uri: ${WAITING_ROOM_SERVICE_URI:http://localhost:8082}
+              predicates:
+                - Path=/api/waiting-room/**
+
+            - id: booking-service
+              uri: ${BOOKING_SERVICE_URI:http://localhost:8084}
+              predicates:
+                - Path=/api/bookings/**
+
+            - id: payment-service
+              uri: ${PAYMENT_SERVICE_URI:http://localhost:8085}
+              predicates:
+                - Path=/api/payments/**
+
+flashseat:
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:4200}
+  waiting-room:
+    # Shared with waiting-room-service, which SIGNS admission tokens with it; the
+    # gateway VERIFIES them. At least 32 bytes (HS256). Real deployments set it
+    # from a Kubernetes secret (Stage 9); this default is for local dev only.
+    admission-secret: ${ADMISSION_TOKEN_SECRET:dev-only-admission-secret-change-me-0123456789}
+
+management:
+  health:
+    redis:
+      # Don't report the gateway DOWN when Redis is down: the gateway still
+      # works without it (rate limiter fails open; only high-demand bookings get 503).
+      # Restarting it in a loop would turn a Redis blip into a full outage.
+      enabled: false
+  endpoints:
+    web:
+      exposure:
+        include: health,info,gateway,prometheus   # /actuator/gateway/routes lists all routes (ADMIN only)
+  endpoint:
+    health:
+      probes:
+        enabled: true   # /actuator/health/liveness and /readiness for Kubernetes later
+    gateway:
+      # Gateway 5.x ships this endpoint with access "none" (switched off), so
+      # listing it under exposure.include alone gives a 404. "read-only" allows
+      # GET /actuator/gateway/routes but NOT the POST/DELETE operations that
+      # create, delete or refresh routes at runtime: those would let anyone with
+      # an admin token re-point traffic to any URL.
+      access: read-only
+
+logging:
+  level:
+    root: INFO
+    org.springframework.cloud.gateway: INFO
+    # Switch to DEBUG when a token is rejected and you want to know why:
+    org.springframework.security: INFO

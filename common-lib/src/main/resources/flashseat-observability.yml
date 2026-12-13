@@ -1,0 +1,52 @@
+# ---------------------------------------------------------------------------
+# Shared observability settings (Stage 7), imported by every service with
+#
+#   spring.config.import: classpath:flashseat-observability.yml
+#
+# One file instead of the same 30 lines copied into six application.yml files.
+# NOTE: an imported file WINS over the file that imports it. So only keys that
+# no service sets itself belong here. Exposure lists stay in each service,
+# because the gateway also exposes its "gateway" endpoint.
+# Every value can still be overridden with an environment variable.
+# ---------------------------------------------------------------------------
+management:
+  tracing:
+    sampling:
+      # 1.0 = record every request. Right for a demo and for debugging. Under
+      # real load you sample (e.g. 0.1): spans cost CPU, network and storage.
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          # OTLP over HTTP, straight into Jaeger (which speaks OTLP natively).
+          # From the IDE: Jaeger's port on localhost. In Docker: http://jaeger:4318/v1/traces
+          endpoint: ${OTEL_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+  otlp:
+    metrics:
+      export:
+        # The OpenTelemetry starter also brings an OTLP metrics PUSHER. We use
+        # Prometheus PULL instead (/actuator/prometheus), so switch the pusher
+        # off, otherwise it logs a connection error every minute.
+        enabled: false
+  metrics:
+    tags:
+      # Every metric gets application="booking-service" etc. Dashboards filter on it.
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        # Publish histogram buckets so Prometheus can compute p95/p99 ACROSS
+        # instances with histogram_quantile(). (Client-side percentiles can't
+        # be averaged across pods.)
+        http.server.requests: true
+        flashseat.saga.duration: true
+
+spring:
+  kafka:
+    # Without these, KafkaTemplate and @KafkaListener don't create observations:
+    # no producer/consumer spans, and the trace stops at the Kafka boundary.
+    # With them, the "traceparent" header travels inside every Kafka record.
+    template:
+      observation-enabled: true
+    listener:
+      observation-enabled: true

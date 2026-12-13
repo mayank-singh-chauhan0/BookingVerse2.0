@@ -1,0 +1,115 @@
+﻿{
+    "scenario":  "flash-sale-spike",
+    "finishedAt":  "2026-12-13T07:24:40.612Z",
+    "showId":  "039b63e6-4aa5-4aa1-af61-0c3146dd9784",
+    "users":  3000,
+    "seats":  500,
+    "rampSeconds":  10,
+    "waitingRoom":  false,
+    "requests":  23130,
+    "serverErrors":  0,
+    "rateLimited":  0,
+    "holdConflicts":  3795,
+    "outcomes":  {
+                     "confirmed":  250,
+                     "declined":  19,
+                     "sold_out":  2731,
+                     "gave_up":  0,
+                     "stuck":  0,
+                     "error":  0
+                 },
+    "latencyMs":  {
+                      "POST /join":  null,
+                      "GET /status":  null,
+                      "GET /seats":  {
+                                         "count":  6795,
+                                         "med":  5620.703603,
+                                         "p95":  14736.334435399996,
+                                         "p99":  16097.783104439995,
+                                         "max":  17326.899404
+                                     },
+                      "POST /bookings":  {
+                                             "count":  4064,
+                                             "med":  7286.7902505,
+                                             "p95":  14715.71274655,
+                                             "p99":  16756.897806009994,
+                                             "max":  19827.514037
+                                         },
+                      "GET /bookings/id":  {
+                                               "count":  12002,
+                                               "med":  5438.239447,
+                                               "p95":  11934.17979749999,
+                                               "p99":  14825.184192359999,
+                                               "max":  20578.40464
+                                           },
+                      "POST /pay":  {
+                                        "count":  269,
+                                        "med":  5791.783185,
+                                        "p95":  13415.461110400001,
+                                        "p99":  15000.26241528,
+                                        "max":  15730.717924
+                                    }
+                  },
+    "customerMs":  {
+                       "timeInQueue":  null,
+                       "clickToHold":  {
+                                           "count":  4064,
+                                           "med":  30991,
+                                           "p95":  39390.1,
+                                           "p99":  41938.07999999999,
+                                           "max":  44575
+                                       },
+                       "payToConfirmed":  {
+                                              "count":  269,
+                                              "med":  13146,
+                                              "p95":  27874,
+                                              "p99":  31450.59999999999,
+                                              "max":  33594
+                                          }
+                   },
+    "audit":  {
+                  "doubleSoldSeats":  0,
+                  "bookingInventoryMismatches":  0,
+                  "paidWithoutTicketsOrReverse":  0,
+                  "bankChargesUnknownToUs":  0,
+                  "ledgerImbalancePaise":  0,
+                  "unfinishedBookings":  0,
+                  "unpublishedEvents":  0,
+                  "seatsStillHeld":  0,
+                  "seatsBooked":  500,
+                  "seatsAvailable":  0,
+                  "confirmedBookings":  250,
+                  "passed":  true
+              },
+    "peaks":  {
+                  "gatewayRequestsPerSecond":  {
+                                                   "api-gateway":  533.48
+                                               },
+                  "cpuShareOfMachine":  {
+                                            "api-gateway":  0.2,
+                                            "booking-service":  0.22,
+                                            "event-catalog-service":  0.01,
+                                            "inventory-service":  0.15,
+                                            "payment-service":  0.05,
+                                            "waiting-room-service":  0.01
+                                        },
+                  "dbConnectionsWaiting":  {
+                                               "booking-service":  189,
+                                               "event-catalog-service":  0,
+                                               "inventory-service":  0,
+                                               "payment-service":  0
+                                           },
+                  "outboxPending":  {
+                                        "booking-service":  605,
+                                        "event-catalog-service":  0,
+                                        "inventory-service":  29,
+                                        "payment-service":  3
+                                    },
+                  "kafkaLag":  {
+                                   "booking-service":  0,
+                                   "inventory-service":  0,
+                                   "payment-service":  0,
+                                   "waiting-room-service":  0
+                               }
+              }
+}

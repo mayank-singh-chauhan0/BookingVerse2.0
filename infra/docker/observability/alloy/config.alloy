@@ -1,0 +1,70 @@
+// ---------------------------------------------------------------------------
+// Grafana Alloy: the log shipper. It reads every FlashSeat container's
+// stdout through the Docker API and pushes the lines to Loki.
+//
+// Why ship from OUTSIDE the apps? The services just print to the console (the
+// twelve-factor way). They don't know Loki exists, so a Loki outage can't slow
+// or break them. On Kubernetes (Stage 9) the same idea runs as a DaemonSet.
+//
+// The pipeline:  discover containers -> read their logs -> parse JSON -> Loki
+// ---------------------------------------------------------------------------
+
+// 1. Find the containers of this compose project (not every container on the PC)
+discovery.docker "flashseat" {
+  host = "unix:///var/run/docker.sock"
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=flashseat"]
+  }
+}
+
+// 2. Labels for each log stream. Keep them FEW: each label combination is a
+//    separate stream in Loki. "service" is what you filter on in Grafana.
+discovery.relabel "flashseat" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+}
+
+// 3. Tail the logs
+loki.source.docker "flashseat" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.flashseat.targets
+  relabel_rules = discovery.relabel.flashseat.rules
+  forward_to    = [loki.process.json.receiver]
+}
+
+// 4. Our services log JSON (logstash format, set in docker-compose.yml).
+//    Lines that aren't JSON (Kafka, Postgres, ...) pass through unchanged.
+loki.process "json" {
+  stage.json {
+    expressions = {
+      level   = "level",
+      traceId = "traceId",
+    }
+  }
+
+  // level: only 5 values, so a cheap label: {service="booking-service", level="ERROR"}
+  stage.labels {
+    values = { level = "" }
+  }
+
+  // traceId: a new value on every request. As a LABEL it would create a
+  // stream per request and kill Loki. Structured metadata is stored with the
+  // line but not indexed: still filterable, and Grafana links it to Jaeger.
+  stage.structured_metadata {
+    values = { traceId = "" }
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
+
+// 5. Push to Loki
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

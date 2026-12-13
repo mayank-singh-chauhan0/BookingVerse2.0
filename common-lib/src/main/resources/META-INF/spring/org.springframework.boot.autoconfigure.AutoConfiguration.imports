@@ -1,0 +1,4 @@
+dev.flashseat.common.autoconfigure.CommonAutoConfiguration
+dev.flashseat.common.autoconfigure.CommonWebAutoConfiguration
+dev.flashseat.common.autoconfigure.ObservabilityAutoConfiguration
+dev.flashseat.common.autoconfigure.RequestLimitAutoConfiguration

@@ -1,0 +1,38 @@
+# ---------------------------------------------------------------------------
+# Prometheus: PULLS metrics. Every 15 s it GETs /actuator/prometheus on each
+# service and stores the numbers as time series.
+#
+# Pull (not push) means: a service that is down simply fails its scrape, and
+# Prometheus records up == 0 for it. That's the "ServiceDown" alert for free.
+# ---------------------------------------------------------------------------
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s   # how often alert rules are checked
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  # Our Spring Boot services. Docker's DNS resolves the compose service names.
+  # Static targets are fine for compose; on Kubernetes (Stage 9) they are
+  # discovered from pod annotations instead.
+  # mock-bank is NOT here: it plays an outside company's system.
+  - job_name: flashseat
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets:
+          - api-gateway:8080
+          - event-catalog-service:8081
+          - waiting-room-service:8082
+          - inventory-service:8083
+          - booking-service:8084
+          - payment-service:8085
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

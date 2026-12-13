@@ -1,0 +1,79 @@
+# ---------------------------------------------------------------------------
+# Event catalog service
+# Defaults work from your IDE with infra in Docker (scripts\dev.ps1 infra-up).
+# docker-compose.yml overrides them when this service runs in Docker.
+# ---------------------------------------------------------------------------
+server:
+  port: 8081
+  shutdown: graceful
+  tomcat:
+    # New connections the kernel keeps waiting until Tomcat accepts them. A flash sale opens
+    # thousands within a second; the default of 100 overflowed and calls timed out (Stage 8).
+    accept-count: 1000
+
+spring:
+  application:
+    name: event-catalog-service
+  config:
+    # Tracing, metrics and Kafka observation settings shared by all services (common-lib)
+    import: classpath:flashseat-observability.yml
+
+  # Each request runs on a virtual thread: blocking JDBC calls no longer tie up
+  # an OS thread, so a small server handles many concurrent requests.
+  threads:
+    virtual:
+      enabled: true
+
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/catalog_db}
+    username: ${DB_USERNAME:flashseat}
+    password: ${DB_PASSWORD:flashseat}
+
+  jpa:
+    # Flyway owns the schema. Hibernate only CHECKS that the entities match the
+    # tables, and refuses to start if they don't (catches mapping typos early).
+    hibernate:
+      ddl-auto: validate
+    # Don't keep a DB connection open for the whole HTTP request (the "Open Session
+    # in View" anti-pattern). All data is loaded inside @Transactional service methods.
+    open-in-view: false
+    properties:
+      hibernate:
+        # Creating a venue inserts hundreds of seats: send them 50 per round trip
+        jdbc.batch_size: 50
+        order_inserts: true
+        # Loading the seats of 3 sections = 1 query instead of 3 (avoids N+1)
+        default_batch_fetch_size: 50
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      # Wait until the broker has safely stored the message. With
+      # enable.idempotence (the Kafka client default) retries can't create duplicates.
+      acks: all
+
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8180/realms/flashseat}
+          jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://localhost:8180/realms/flashseat/protocol/openid-connect/certs}
+
+flashseat:
+  kafka:
+    # 1 locally (single broker). 3 in a real cluster.
+    replication-factor: ${KAFKA_REPLICATION_FACTOR:1}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus   # prometheus: scraped every 15s (Stage 7)
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html

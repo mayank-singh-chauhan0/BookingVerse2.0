@@ -1,0 +1,91 @@
+﻿{
+    "scenario":  "flash-sale-spike",
+    "finishedAt":  "2026-12-12T13:47:08.752Z",
+    "showId":  "709a9805-04eb-4b84-ab76-0acb79aa8670",
+    "users":  2000,
+    "seats":  500,
+    "rampSeconds":  10,
+    "waitingRoom":  true,
+    "requests":  178603,
+    "serverErrors":  178603,
+    "rateLimited":  0,
+    "holdConflicts":  0,
+    "outcomes":  {
+                     "confirmed":  0,
+                     "declined":  0,
+                     "sold_out":  0,
+                     "gave_up":  0,
+                     "stuck":  0,
+                     "error":  2000
+                 },
+    "latencyMs":  {
+                      "POST /join":  {
+                                         "count":  10000,
+                                         "med":  2994.7841145,
+                                         "p95":  30001.5834116,
+                                         "p99":  30011.497438460003,
+                                         "max":  30102.767346
+                                     },
+                      "GET /status":  {
+                                          "count":  168603,
+                                          "med":  2016.805582,
+                                          "p95":  2765.3444674999996,
+                                          "p99":  3682.8807197400047,
+                                          "max":  5072.956076
+                                      },
+                      "GET /seats":  null,
+                      "POST /bookings":  null,
+                      "GET /bookings/id":  null,
+                      "POST /pay":  null
+                  },
+    "customerMs":  {
+                       "timeInQueue":  null,
+                       "clickToHold":  null,
+                       "payToConfirmed":  null
+                   },
+    "audit":  {
+                  "doubleSoldSeats":  0,
+                  "bookingInventoryMismatches":  0,
+                  "paidWithoutTicketsOrReverse":  0,
+                  "bankChargesUnknownToUs":  0,
+                  "ledgerImbalancePaise":  0,
+                  "unfinishedBookings":  0,
+                  "unpublishedEvents":  0,
+                  "seatsStillHeld":  0,
+                  "seatsBooked":  0,
+                  "seatsAvailable":  500,
+                  "confirmedBookings":  0,
+                  "passed":  true
+              },
+    "peaks":  {
+                  "gatewayRequestsPerSecond":  {
+                                                   "api-gateway":  409.37
+                                               },
+                  "cpuShareOfMachine":  {
+                                            "api-gateway":  0.2,
+                                            "booking-service":  0.01,
+                                            "event-catalog-service":  0.01,
+                                            "inventory-service":  0.02,
+                                            "payment-service":  0.01,
+                                            "waiting-room-service":  0.06
+                                        },
+                  "dbConnectionsWaiting":  {
+                                               "booking-service":  0,
+                                               "event-catalog-service":  0,
+                                               "inventory-service":  0,
+                                               "payment-service":  0
+                                           },
+                  "outboxPending":  {
+                                        "booking-service":  0,
+                                        "event-catalog-service":  1,
+                                        "inventory-service":  0,
+                                        "payment-service":  0
+                                    },
+                  "kafkaLag":  {
+                                   "booking-service":  0,
+                                   "inventory-service":  0,
+                                   "payment-service":  0,
+                                   "waiting-room-service":  0
+                               }
+              }
+}

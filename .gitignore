@@ -1,0 +1,49 @@
+# Build output
+target/
+*.class
+*.jar
+!.mvn/wrapper/maven-wrapper.jar
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Secrets and local config (NEVER commit these)
+.env
+*.local.yml
+
+# Logs
+*.log
+logs/
+
+# Frontend (added in a later stage)
+node_modules/
+dist/
+.angular/
+
+# Load tests: access tokens and raw k6 output (the write-ups live in docs/load-test-results)
+load-tests/.data/
+
+# Installer files
+*.exe
+*.msi
+
+# Dependencies
+node_modules/
+
+# Environment files
+.env
+.env.*
+
+# Build files
+dist/
+build/

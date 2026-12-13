@@ -1,0 +1,20 @@
+# Normalise line endings so the repo works on Windows AND inside Linux containers.
+* text=auto
+
+# Files that run inside Linux containers must keep LF endings
+*.sh   text eol=lf
+*.lua  text eol=lf
+*.sql  text eol=lf
+*.yml  text eol=lf
+*.yaml text eol=lf
+Dockerfile text eol=lf
+mvnw   text eol=lf
+
+# Windows scripts keep CRLF
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Binary
+*.jar binary
+*.png binary

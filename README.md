@@ -288,7 +288,7 @@ Solution: write the event into an `outbox_event` table **in the same database tr
   outboxRepository.save(new OutboxEvent("booking.created", payload))
 -- commit: both or neither
 
-OutboxRelay (every 200 ms, ShedLock):
+OutboxRelay (every 50 ms, ShedLock; repeats while batches are full):
   SELECT * FROM outbox_event WHERE published_at IS NULL
   ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED;
   -> kafkaTemplate.send(...).get()
@@ -552,7 +552,6 @@ processed_event
 | Key | Type | TTL | Purpose |
 |---|---|---|---|
 | `seat:hold:{showId}:{seatId}` | String | 420s | Seat hold → bookingId |
-| `seatmap:{showId}` | Hash | 2s | Cached seat map for fast reads |
 | `wr:{showId}:config` | Hash | sale end + 1 h | Rate and sale window; exists = high-demand show |
 | `wr:{showId}:queue` | Sorted set | sale end + 1 h | Waiting queue (score = place in line) |
 | `wr:{showId}:admitted` | Sorted set | 10 min/entry | Admitted users (score = admitted at, ms) |
@@ -560,7 +559,7 @@ processed_event
 | `wr:shows` | Set | — | Shows the admission ticker works on |
 | `request_rate_limiter.{user:<sub>\|ip:<addr>}.tokens` / `.timestamp` | String | seconds | Gateway token buckets |
 
-Live seat changes are not stored: inventory publishes them on the Redis pub/sub channel `inventory:seat-changes` after each commit, and every inventory instance forwards them to its own SSE clients.
+Live seat changes are not stored: inventory publishes them on the Redis pub/sub channel `inventory:seat-changes` after each commit, and every inventory instance forwards them to its own SSE clients and drops its cached seat map (kept in memory for at most 1 s, see `SeatMapCache`).
 
 ---
 
@@ -632,12 +631,16 @@ Maven multi-module monorepo:
 flashseat/
 ├── README.md
 ├── pom.xml                          # parent POM: Java 21, Spring Boot BOM, Spring Cloud BOM, Testcontainers BOM
-├── scripts/dev.ps1                  # Windows helper: infra-up, app-up, test, token, whoami, down, reset
+├── scripts/
+│   ├── dev.ps1                      # Windows helper: infra-up, app-up, test, token, whoami, down, reset
+│   └── load-test.ps1                # k6 load tests + the audit that checks the databases afterwards
 ├── .github/
 │   └── workflows/
 │       ├── ci.yml                   # build, test, Sonar, Trivy on every PR
 │       └── cd.yml                   # build & push images, helm upgrade on main
 ├── docs/
+│   ├── guide/                       # every file explained, with interview questions: start at guide/README.md
+│   ├── stages/                      # how it was built, stage by stage
 │   ├── architecture.md
 │   ├── adr/                         # Architecture Decision Records
 │   │   ├── 001-saga-orchestration-vs-choreography.md
@@ -645,7 +648,7 @@ flashseat/
 │   │   ├── 003-polling-outbox-vs-debezium.md
 │   │   └── 004-no-service-registry-on-k8s.md
 │   ├── diagrams/
-│   └── load-test-results/           # k6 summaries + Grafana screenshots
+│   └── load-test-results/           # results table + raw JSON of each run
 │
 ├── common-lib/                      # shared code (published as a Maven module)
 │   └── src/main/java/dev/flashseat/common/
@@ -688,6 +691,7 @@ flashseat/
 ├── infra/
 │   ├── docker/
 │   │   ├── docker-compose.yml       # full stack
+│   │   ├── docker-compose.untuned.yml # the settings from before the load tests, to compare
 │   │   ├── docker-compose.infra.yml # only Postgres, Kafka, Redis, Keycloak, observability
 │   │   ├── postgres/init.sql        # creates the 5 databases
 │   │   ├── keycloak/flashseat-realm.json  # realm, clients, roles, test users
@@ -708,11 +712,12 @@ flashseat/
 │   └── k8s/                         # one-off manifests (namespaces, secrets templates)
 │
 └── load-tests/
-    ├── k6/
-    │   ├── flash-sale-spike.js      # 5k virtual users fighting for 500 seats
-    │   ├── steady-browse.js         # read-heavy traffic
-    │   └── idempotency-retry.js     # same key retried many times
-    └── scripts/seed-show.sh         # creates a show with N seats for testing
+    └── k6/
+        ├── lib/flashseat.js         # login, create a show with N seats, metrics
+        ├── prepare-users.js         # creates and logs in thousands of Keycloak users
+        ├── flash-sale-spike.js      # thousands of virtual users fighting for 500 seats
+        ├── steady-browse.js         # read-heavy traffic
+        └── idempotency-retry.js     # same key retried many times
 ```
 
 ### Inside one service (`inventory-service`)
@@ -783,7 +788,7 @@ inventory-service/
 - Java 21, Maven 3.9+
 - Docker Desktop (8 GB RAM allocated recommended)
 - Node 24 (optional: `dev.ps1 ui-test` / `ui-dev` run Node in Docker)
-- k6 (load tests)
+- k6 is not needed: the load tests run it in Docker
 
 ### Run everything
 
@@ -847,6 +852,10 @@ docker compose -f infra/docker/docker-compose.infra.yml up -d
 .\scripts\dev.ps1 ui-dev          # frontend dev server with live reload on :4200
 .\scripts\dev.ps1 down            # stop (keep data)
 .\scripts\dev.ps1 reset           # stop and delete all local data
+
+.\scripts\load-test.ps1 up                  # start the stack for load tests
+.\scripts\load-test.ps1 users -Users 2000   # create and log in the test users
+.\scripts\load-test.ps1 spike -Users 2000   # the flash sale, then the audit
 ```
 
 ---
@@ -867,7 +876,11 @@ Secrets are never committed. Locally they come from `.env` (gitignored, copy fro
 | `FLASHSEAT_WAITING_ROOM_DEFAULT_RATE` | `50` | Users admitted per second |
 | `ADMISSION_TOKEN_SECRET` | dev-only value | HS256 secret shared by waiting-room (signs) and gateway (verifies), ≥ 32 bytes |
 | `FLASHSEAT_RATE_LIMIT_PER_SECOND`, `FLASHSEAT_RATE_LIMIT_BURST` | `10`, `20` | Gateway token bucket per user / IP |
-| `FLASHSEAT_OUTBOX_POLL_MS` | `200` | Outbox relay interval |
+| `FLASHSEAT_OUTBOX_POLL_INTERVAL_MS` | `50` | Outbox relay interval |
+| `DB_POOL_SIZE` | `20` | Database connections per instance (booking, inventory, payment) |
+| `KAFKA_LISTENER_CONCURRENCY` | `6` | Threads per Kafka listener; at most the number of partitions (6), shared by all instances |
+| `FLASHSEAT_HTTP_MAX_CONCURRENT_REQUESTS` | `200` | Requests one instance works on at once; the rest wait |
+| `TRACING_SAMPLING_PROBABILITY` | `1.0` | Share of requests that are traced |
 | `MOCK_BANK_FAILURE_RATE` | `0.1` | 10% of payments fail |
 | `MOCK_BANK_LATENCY_MS` | `100-1500` | Random latency range |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4317` | Tracing collector |
@@ -919,22 +932,26 @@ void onlyOneUserCanHoldASeat_under500ConcurrentRequests() throws Exception {
 ### Scenario: `flash-sale-spike.js`
 
 - 500 seats, high-demand show, waiting room on
-- 0 → 5,000 virtual users in 10 seconds, each trying to book 2 random seats
+- 2,000 customers arrive within 10 seconds, each trying to book 2 random seats (the goal was 5,000: too much for one laptop, see below)
 - 10% of payments fail (mock bank)
 
 ### What is measured
 
 | Metric | Target | Result |
 |---|---|---|
-| Double-booked seats | **0** | _fill in after testing_ |
-| Duplicate charges | **0** | _fill in_ |
-| p95 latency `POST /bookings` | < 200 ms | _fill in_ |
-| p99 latency seat-map read | < 100 ms | _fill in_ |
-| Error rate (5xx) | < 0.1% | _fill in_ |
-| Peak throughput through gateway | — | _fill in_ req/s |
-| All 500 seats sold or released after the test | 100% | _fill in_ |
+| Double-booked seats | **0** | **0** ✅ |
+| Duplicate charges | **0** | **0** ✅ |
+| p95 latency `POST /bookings` | < 200 ms | 292 ms ❌ (CPU full) |
+| p99 latency seat-map read (300 req/s) | < 100 ms | 14 ms ✅ |
+| Error rate (5xx) | < 0.1% | 0 of 18,993 requests ✅ |
+| Peak throughput through gateway | — | 765 req/s |
+| All 500 seats sold or released after the test | 100% | 100% ✅ |
 
-A post-test SQL check verifies correctness:
+**Hardware:** one laptop (i5-13450HX, 7.6 GB for Docker) running every service, the databases *and* k6. With 5,000 customers it ran out of memory: most got errors, but the data stayed correct.
+
+**Tuning:** with the old settings the same machine sold **0** of the 500 seats to 2,000 customers. With 1,000 customers and enough seats, 156-310 got tickets before and 880-898 after. Details: [results](docs/load-test-results/README.md), [what was wrong and how it was fixed](docs/stages/08-load-testing.md).
+
+After every sale, `load-test.ps1` audits booking, inventory, payment and the bank's records against each other. The most important check:
 
 ```sql
 -- must return 0 rows
@@ -944,7 +961,6 @@ WHERE b.show_id = :showId AND b.status = 'CONFIRMED'
 GROUP BY seat_id HAVING COUNT(*) > 1;
 ```
 
-Record the hardware used (e.g. "3-node k3s, 2 vCPU / 4 GB each") next to the numbers, and put Grafana screenshots in `docs/load-test-results/`.
 
 ---
 
@@ -964,6 +980,7 @@ Prometheus scrapes `/actuator/prometheus` on every service every 15 s. Besides t
 | `flashseat_payment_outcomes_total{result}` | Counter | `succeeded` / `failed` / `unknown` (timeout, 5xx, breaker open) |
 | `flashseat_bank_circuit_state{state}` | Gauge | 1 for the breaker's current state |
 | `flashseat_outbox_pending` | Gauge | Unpublished outbox rows, per service |
+| `flashseat_http_requests_active` / `_waiting` | Gauge | Requests in progress / waiting for a free slot, per service |
 | `flashseat_kafka_dead_letters_total{topic}` | Counter | Messages parked on a `-dlt` topic |
 | `flashseat_waiting_room_size{show}` / `flashseat_waiting_room_admitted_total{show}` | Gauge / Counter | Queue length, admissions |
 

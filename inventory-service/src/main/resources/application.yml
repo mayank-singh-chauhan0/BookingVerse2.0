@@ -1,0 +1,95 @@
+# ---------------------------------------------------------------------------
+# Inventory service
+# Defaults work from your IDE with infra in Docker (scripts\dev.ps1 infra-up).
+# ---------------------------------------------------------------------------
+server:
+  port: 8083
+  shutdown: graceful
+  tomcat:
+    # New connections the kernel keeps waiting until Tomcat accepts them. A flash sale opens
+    # thousands within a second; the default of 100 overflowed and calls timed out (Stage 8).
+    accept-count: 1000
+
+spring:
+  application:
+    name: inventory-service
+  config:
+    # Tracing, metrics and Kafka observation settings shared by all services (common-lib)
+    import: classpath:flashseat-observability.yml
+
+  threads:
+    virtual:
+      enabled: true
+
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/inventory_db}
+    username: ${DB_USERNAME:flashseat}
+    password: ${DB_PASSWORD:flashseat}
+    hikari:
+      # Default is 10. Under load 250 threads waited for a connection (Stage 8). Not "as many
+      # as possible" either: every connection competes for the same CPU and disk in Postgres,
+      # and instances x pool size must stay below Postgres's max_connections.
+      maximum-pool-size: ${DB_POOL_SIZE:20}
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      # All inventory instances share this group, so each message is processed
+      # by ONE of them (Kafka splits the partitions between the instances).
+      group-id: inventory-service
+      # On the very first start there is no saved position yet: read the topic
+      # from the beginning, so shows created before inventory ever ran are not missed.
+      auto-offset-reset: earliest
+    listener:
+      # Threads per @KafkaListener. Default is 1: one message at a time per topic, about 20-30
+      # a second (Stage 8). Our topics have 6 partitions, so 6 is the maximum that helps; with
+      # several instances the partitions are shared (3 instances: 2 each). Order per booking is
+      # kept: same key = same partition = same thread.
+      concurrency: ${KAFKA_LISTENER_CONCURRENCY:6}
+
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8180/realms/flashseat}
+          jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://localhost:8180/realms/flashseat/protocol/openid-connect/certs}
+
+flashseat:
+  inventory:
+    # How long a seat stays held while the customer pays (README: 7 minutes)
+    hold-ttl: ${FLASHSEAT_HOLD_TTL_SECONDS:420}s
+    max-seats-per-booking: ${FLASHSEAT_MAX_SEATS_PER_BOOKING:6}
+    # How often expired holds are reset to AVAILABLE (and announced on seats.released)
+    sweep-interval-ms: ${FLASHSEAT_SWEEP_INTERVAL_MS:30000}
+    sweep-batch-size: 500
+    # The seat map is kept in memory this long at most (it is evicted on every seat change anyway)
+    seat-map-cache-ttl: 1s
+  outbox:
+    # The relay checks the outbox table this often (milliseconds)
+    poll-interval-ms: 50
+  kafka:
+    replication-factor: ${KAFKA_REPLICATION_FACTOR:1}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus   # prometheus: scraped every 15s (Stage 7)
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html

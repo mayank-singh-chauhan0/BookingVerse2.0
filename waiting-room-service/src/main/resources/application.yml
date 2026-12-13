@@ -1,0 +1,76 @@
+# ---------------------------------------------------------------------------
+# Waiting room service (Redis only, no database)
+# Defaults work from your IDE with infra in Docker (scripts\dev.ps1 infra-up).
+# ---------------------------------------------------------------------------
+server:
+  port: 8082
+  shutdown: graceful
+  tomcat:
+    # New connections the kernel keeps waiting until Tomcat accepts them. A flash sale opens
+    # thousands within a second; the default of 100 overflowed and calls timed out (Stage 8).
+    accept-count: 1000
+
+spring:
+  application:
+    name: waiting-room-service
+  config:
+    # Tracing, metrics and Kafka observation settings shared by all services (common-lib)
+    import: classpath:flashseat-observability.yml
+
+  threads:
+    virtual:
+      enabled: true
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: waiting-room-service
+      # First start: read show.created from the beginning, so earlier high-demand shows get their queue too
+      auto-offset-reset: earliest
+
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8180/realms/flashseat}
+          jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://localhost:8180/realms/flashseat/protocol/openid-connect/certs}
+
+  mvc:
+    async:
+      # SSE streams are async requests: don't let Spring's default async timeout cut them off
+      # (each SseEmitter sets its own timeout, flashseat.waiting-room.stream-timeout)
+      request-timeout: -1
+
+flashseat:
+  waiting-room:
+    # README: FLASHSEAT_WAITING_ROOM_DEFAULT_RATE
+    default-rate-per-second: ${FLASHSEAT_WAITING_ROOM_DEFAULT_RATE:50}
+    # Time to pick seats and start a booking once admitted (README: 10 min)
+    admission-ttl: 10m
+    # Shared with the gateway. Override in every real environment (min. 32 bytes).
+    admission-secret: ${ADMISSION_TOKEN_SECRET:dev-only-admission-secret-change-me-0123456789}
+    max-catch-up: 2s
+    stream-timeout: 30m
+    tick-interval-ms: 1000
+    stream-interval-ms: 1000
+  kafka:
+    replication-factor: ${KAFKA_REPLICATION_FACTOR:1}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus   # prometheus: scraped every 15s (Stage 7)
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html

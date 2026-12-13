@@ -1,0 +1,78 @@
+# ---------------------------------------------------------------------------
+# Alert rules. Prometheus evaluates each "expr" every 15 s. When it stays true
+# for the "for" duration, the alert FIRES and goes to Alertmanager, which
+# groups it and sends the email (Mailpit, http://localhost:8025).
+#
+# "for" avoids paging on a single blip: a service restarting for 20 s is
+# not an incident.
+# Rule of thumb: alert on SYMPTOMS users or money feel (errors, stuck events,
+# bank unreachable), not on causes like "CPU 80%".
+# ---------------------------------------------------------------------------
+groups:
+  - name: flashseat
+    rules:
+
+      - alert: ServiceDown
+        expr: up{job="flashseat"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }} is down"
+          description: "Prometheus could not scrape {{ $labels.instance }} for 1 minute."
+
+      # More than 1% of requests answered 5xx, per service, over 5 minutes
+      - alert: HighErrorRate
+        expr: |
+          sum by (application) (rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
+            /
+          sum by (application) (rate(http_server_requests_seconds_count[5m]))
+            > 0.01
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.application }}: {{ $value | humanizePercentage }} of requests fail"
+          description: "More than 1% of HTTP requests answered with a 5xx for 5 minutes."
+
+      # Events written but not sent: the relay is stuck or Kafka is down. Bookings
+      # stop moving (the saga waits for messages that never leave the table).
+      - alert: OutboxBacklog
+        expr: flashseat_outbox_pending > 500
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.application }}: {{ $value }} outbox events not published"
+          description: "The outbox relay is not keeping up. Is Kafka reachable?"
+
+      # A consumer is far behind its topic: messages are waiting to be handled
+      - alert: KafkaConsumerLag
+        expr: max by (application, client_id) (kafka_consumer_fetch_manager_records_lag_max) > 1000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.application }} is {{ $value }} messages behind"
+          description: "Consumer {{ $labels.client_id }} has lagged by more than 1000 records for 5 minutes."
+
+      # The bank is failing so much that payment-service stopped calling it.
+      # Payments now wait in PENDING for the reconciler.
+      - alert: BankCircuitOpen
+        expr: flashseat_bank_circuit_state{state="open"} == 1
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Bank circuit breaker is OPEN"
+          description: "payment-service stopped calling the bank after too many failures."
+
+      # A message failed all retries and was parked on a dead-letter topic.
+      # Someone must look at it: a booking may be stuck.
+      - alert: DeadLetters
+        expr: increase(flashseat_kafka_dead_letters_total[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.application }}: message dead-lettered from {{ $labels.topic }}"
+          description: "Inspect the -dlt topic in Kafka UI (http://localhost:8089)."

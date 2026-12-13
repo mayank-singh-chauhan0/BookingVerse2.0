@@ -1,0 +1,442 @@
+# ---------------------------------------------------------------------------
+# FlashSeat local environment
+#
+#   Infrastructure only (default):   docker compose -f infra/docker/docker-compose.yml up -d
+#   Infrastructure + our services:   docker compose -f infra/docker/docker-compose.yml --profile app up -d --build
+#   Infrastructure + observability:  docker compose -f infra/docker/docker-compose.yml --profile obs up -d
+#   (profile "app" includes the observability stack too)
+#
+# Or use the helper:  scripts\dev.ps1 infra-up   /   scripts\dev.ps1 app-up   /   scripts\dev.ps1 obs-up
+#
+# Port map (host -> container):
+#   5432  PostgreSQL          9092  Kafka (for apps on your PC)
+#   6379  Redis               8180  Keycloak (login server + admin console)
+#   8089  Kafka UI            8025  Mailpit web UI (fake inbox)
+#   1025  Mailpit SMTP        8080  API Gateway (profile "app")
+#   8081  Event catalog       8083  Inventory   (profile "app")
+#   3000  Grafana             9090  Prometheus  (profiles "obs" and "app")
+#   9093  Alertmanager       16686  Jaeger UI
+#   4318  Jaeger OTLP/HTTP (traces from services run in the IDE)
+# ---------------------------------------------------------------------------
+name: flashseat
+
+# Settings every Spring service gets (merged in with "<<: *observability").
+# An "x-" key is ignored by compose itself: it only exists to hold this anchor.
+x-observability: &observability
+  # Spans go to Jaeger over OTLP/HTTP
+  OTEL_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
+  # 1.0 = trace every request (demo). Load tests set 0.01 (load-test.ps1 up):
+  # recording every span of thousands of users costs CPU and fills Jaeger's memory.
+  TRACING_SAMPLING_PROBABILITY: ${TRACING_SAMPLING_PROBABILITY:-1.0}
+  # One JSON object per log line (traceId/spanId included) for Loki. Only
+  # in Docker: from the IDE you keep the readable console format.
+  LOGGING_STRUCTURED_FORMAT_CONSOLE: logstash
+  # The JVM sizes its heap from the container's memory limit (mem_limit below).
+  # 50%, not more: a Spring service also needs 200-250 MB OUTSIDE the heap (class
+  # metadata, compiled code, thread stacks, network buffers). Heap + that must
+  # fit in the limit, or the kernel kills the container.
+  # UseG1GC: in a container this small the JVM would silently pick the single-threaded
+  # SerialGC (see api-gateway/Dockerfile).
+  JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=50 -XX:+UseG1GC"
+
+# WHY every container has a mem_limit (Stage 8): without one, each JVM believes
+# it owns the whole Docker VM. The first real load test ate all of its 7.6 GB and
+# froze Docker itself. With limits, a greedy container is killed alone and the
+# rest keeps running. Kubernetes (Stage 9) needs the same numbers.
+
+services:
+
+  # ---------- PostgreSQL: one server, one database per service ----------
+  postgres:
+    image: postgres:16-alpine
+    mem_limit: 768m
+    # 4 services with a connection pool each + Keycloak: the default of 100 gets tight (Stage 8)
+    command: ["postgres", "-c", "max_connections=200"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-flashseat}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-flashseat}
+      POSTGRES_DB: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      # Scripts in this folder run ONCE, the first time the data volume is created
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-flashseat} -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # ---------- Kafka: single broker in KRaft mode (no ZooKeeper) ----------
+  kafka:
+    image: apache/kafka:4.1.0
+    mem_limit: 1g
+    ports:
+      - "9092:9092"
+    environment:
+      CLUSTER_ID: "Rmxhc2hTZWF0S2Fma2FDTA"
+      KAFKA_HEAP_OPTS: "-Xms512m -Xmx512m"   # default is 1 GB; must fit in mem_limit with its off-heap memory
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      # Two listeners: one for other containers (kafka:29092), one for apps on your PC (localhost:9092)
+      KAFKA_LISTENERS: INTERNAL://:29092,EXTERNAL://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      # Single broker, so replication factor must be 1
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 6
+      # Topics are created explicitly by our services, never by accident from a typo
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    # No volume on purpose: local Kafka data is disposable. Our services
+    # recreate their topics on startup.
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+
+  # ---------- Redis: seat holds, waiting room, rate limiting, idempotency ----------
+  redis:
+    image: redis:7.4-alpine
+    mem_limit: 256m
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # ---------- Keycloak: login server (OAuth2 / OpenID Connect) ----------
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4
+    mem_limit: 1200m
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak_db
+      KC_DB_USERNAME: ${POSTGRES_USER:-flashseat}
+      KC_DB_PASSWORD: ${POSTGRES_PASSWORD:-flashseat}
+      # Tokens always say iss = http://localhost:8180/realms/flashseat,
+      # no matter whether Keycloak is called as localhost:8180 or keycloak:8080.
+      KC_HOSTNAME: http://localhost:8180
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+    ports:
+      - "8180:8080"
+    volumes:
+      # Realm, clients, roles and test users are created from this file on first start
+      - ./keycloak/flashseat-realm.json:/opt/keycloak/data/import/flashseat-realm.json:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      # The Keycloak image has no curl/wget, so use bash's built-in /dev/tcp
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q 'UP' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  # ---------- Kafka UI: browse topics and messages at http://localhost:8089 ----------
+  kafka-ui:
+    image: ghcr.io/kafbat/kafka-ui:latest
+    mem_limit: 512m
+    environment:
+      KAFKA_CLUSTERS_0_NAME: flashseat-local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+    ports:
+      - "8089:8080"
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  # ---------- Mailpit: catches all emails, view them at http://localhost:8025 ----------
+  mailpit:
+    image: axllent/mailpit:latest
+    mem_limit: 128m
+    ports:
+      - "8025:8025"
+      - "1025:1025"
+
+  # =====================================================================
+  # Our services (only started with --profile app)
+  # Build the jars first:  .\mvnw.cmd clean package -DskipTests  (app-up does this for you)
+  # =====================================================================
+  api-gateway:
+    profiles: ["app"]
+    mem_limit: 768m
+    build:
+      context: ../../api-gateway
+    environment:
+      <<: *observability
+      KEYCLOAK_ISSUER_URI: http://localhost:8180/realms/flashseat
+      KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/flashseat/protocol/openid-connect/certs
+      CATALOG_SERVICE_URI: http://event-catalog-service:8081
+      INVENTORY_SERVICE_URI: http://inventory-service:8083
+      WAITING_ROOM_SERVICE_URI: http://waiting-room-service:8082
+      BOOKING_SERVICE_URI: http://booking-service:8084
+      PAYMENT_SERVICE_URI: http://payment-service:8085
+      REDIS_HOST: redis   # rate-limit buckets + waiting-room check
+      # Must be the SAME value as waiting-room-service's (it signs, the gateway verifies)
+      ADMISSION_TOKEN_SECRET: ${ADMISSION_TOKEN_SECRET:-dev-only-admission-secret-change-me-0123456789}
+      # Generous for local demos; `dev.ps1 flood` shows the 429s
+      FLASHSEAT_RATE_LIMIT_PER_SECOND: ${FLASHSEAT_RATE_LIMIT_PER_SECOND:-10}
+      FLASHSEAT_RATE_LIMIT_BURST: ${FLASHSEAT_RATE_LIMIT_BURST:-20}
+    ports:
+      - "8080:8080"
+    depends_on:
+      keycloak:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # The Angular app, built inside its Dockerfile (no Node needed on Windows) and
+  # served by nginx. Port 4200: the address Keycloak's flashseat-frontend client
+  # and the gateway's CORS rules already allow.
+  frontend:
+    profiles: ["app"]
+    mem_limit: 64m
+    build:
+      context: ../../frontend
+    ports:
+      - "4200:80"
+
+  waiting-room-service:
+    profiles: ["app"]
+    mem_limit: 512m
+    build:
+      context: ../../waiting-room-service
+    environment:
+      <<: *observability
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      REDIS_HOST: redis
+      KEYCLOAK_ISSUER_URI: http://localhost:8180/realms/flashseat
+      KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/flashseat/protocol/openid-connect/certs
+      ADMISSION_TOKEN_SECRET: ${ADMISSION_TOKEN_SECRET:-dev-only-admission-secret-change-me-0123456789}
+      # Users let in per second for each high-demand show (change live: PUT /api/waiting-room/{id}/rate)
+      FLASHSEAT_WAITING_ROOM_DEFAULT_RATE: ${FLASHSEAT_WAITING_ROOM_DEFAULT_RATE:-50}
+    ports:
+      - "8082:8082"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  event-catalog-service:
+    profiles: ["app"]
+    mem_limit: 640m
+    build:
+      context: ../../event-catalog-service
+    environment:
+      <<: *observability
+      DB_URL: jdbc:postgresql://postgres:5432/catalog_db
+      DB_USERNAME: ${POSTGRES_USER:-flashseat}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-flashseat}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KEYCLOAK_ISSUER_URI: http://localhost:8180/realms/flashseat
+      KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/flashseat/protocol/openid-connect/certs
+    ports:
+      - "8081:8081"   # direct access for Swagger UI; normal traffic goes through the gateway
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  inventory-service:
+    profiles: ["app"]
+    mem_limit: 768m
+    build:
+      context: ../../inventory-service
+    environment:
+      <<: *observability
+      DB_URL: jdbc:postgresql://postgres:5432/inventory_db
+      DB_USERNAME: ${POSTGRES_USER:-flashseat}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-flashseat}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      REDIS_HOST: redis
+      KEYCLOAK_ISSUER_URI: http://localhost:8180/realms/flashseat
+      KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/flashseat/protocol/openid-connect/certs
+    ports:
+      - "8083:8083"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  booking-service:
+    profiles: ["app"]
+    mem_limit: 768m
+    build:
+      context: ../../booking-service
+    environment:
+      <<: *observability
+      DB_URL: jdbc:postgresql://postgres:5432/booking_db
+      DB_USERNAME: ${POSTGRES_USER:-flashseat}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-flashseat}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KEYCLOAK_ISSUER_URI: http://localhost:8180/realms/flashseat
+      KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/flashseat/protocol/openid-connect/certs
+    ports:
+      - "8084:8084"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  payment-service:
+    profiles: ["app"]
+    mem_limit: 640m
+    build:
+      context: ../../payment-service
+    environment:
+      <<: *observability
+      DB_URL: jdbc:postgresql://postgres:5432/payment_db
+      DB_USERNAME: ${POSTGRES_USER:-flashseat}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-flashseat}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KEYCLOAK_ISSUER_URI: http://localhost:8180/realms/flashseat
+      KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/flashseat/protocol/openid-connect/certs
+      BANK_URL: http://mock-bank:8090
+    ports:
+      - "8085:8085"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      # Not "service_healthy": payment must cope with the bank being down
+      # (retries, circuit breaker, reconciler). Starting without it is a feature.
+      mock-bank:
+        condition: service_started
+
+  # Fake payment provider. Only payment-service calls it (not routed through
+  # the gateway). The port is published so you can look at its charges:
+  #   Invoke-RestMethod http://localhost:8090/v1/charges   (or: dev.ps1 bank)
+  # MOCK_BANK_FAILURE_RATE=0.2 makes 20% of charges answer 503 to watch
+  # Resilience4j retry and the circuit breaker at work.
+  mock-bank:
+    profiles: ["app"]
+    mem_limit: 320m
+    build:
+      context: ../../mock-bank
+    environment:
+      MOCK_BANK_FAILURE_RATE: ${MOCK_BANK_FAILURE_RATE:-0.0}
+    ports:
+      - "8090:8090"
+
+  # =====================================================================
+  # Observability (Stage 7). Profiles "obs" (alone, e.g. while running the
+  # services from the IDE) and "app" (together with our services).
+  # =====================================================================
+
+  # Traces. Jaeger v2 receives OTLP directly (no collector needed) and keeps
+  # spans in memory: restarting it forgets them, fine for local use.
+  jaeger:
+    # Pinned to 2.20.0 ON PURPOSE: 2.21 removed the old /api/traces search API, and
+    # Grafana's Jaeger data source still searches through it (404 in Grafana).
+    # Move up once Grafana's plugin searches via /api/v3.
+    image: jaegertracing/jaeger:2.20.0
+    mem_limit: 384m
+    profiles: ["obs", "app"]
+    ports:
+      - "16686:16686"   # UI
+      - "4318:4318"     # OTLP over HTTP (for services run from the IDE)
+
+  # Metrics: scrapes /actuator/prometheus every 15 s, evaluates alert rules
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    mem_limit: 384m
+    profiles: ["obs", "app"]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=3d
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+
+  # Alerts: groups firing alerts and emails them to Mailpit
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    mem_limit: 64m
+    profiles: ["obs", "app"]
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+    ports:
+      - "9093:9093"
+    volumes:
+      - ./observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+
+  # Logs: stores them (labels only indexed)
+  loki:
+    image: grafana/loki:3.7.11
+    mem_limit: 384m
+    profiles: ["obs", "app"]
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes:
+      - ./observability/loki/loki.yml:/etc/loki/loki.yml:ro
+      - loki-data:/loki
+
+  # Log shipper: reads container logs through the Docker socket, sends them to Loki
+  alloy:
+    image: grafana/alloy:v1.22.1
+    mem_limit: 320m
+    profiles: ["obs", "app"]
+    command: ["run", "/etc/alloy/config.alloy", "--storage.path=/var/lib/alloy/data"]
+    volumes:
+      - ./observability/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      # Read-only access to the Docker API, to list containers and read their logs.
+      # (Docker Desktop on Windows exposes this socket inside its Linux VM.)
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      - loki
+
+  # Dashboards over all three. Anonymous viewers for convenience; log in as
+  # admin/admin to edit. Local only: never expose it like this.
+  grafana:
+    image: grafana/grafana:13.3.3
+    mem_limit: 768m
+    profiles: ["obs", "app"]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/flashseat-business.json
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+      - loki
+      - jaeger
+
+volumes:
+  postgres-data:
+  redis-data:
+  prometheus-data:
+  loki-data:

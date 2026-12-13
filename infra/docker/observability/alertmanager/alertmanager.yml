@@ -1,0 +1,24 @@
+# ---------------------------------------------------------------------------
+# Alertmanager: takes FIRING alerts from Prometheus and decides who hears
+# about them, and how often. Here: everything goes by email to Mailpit (free,
+# local; view at http://localhost:8025). In real life this would be Slack,
+# PagerDuty, ...: only the receiver changes.
+# ---------------------------------------------------------------------------
+global:
+  smtp_smarthost: mailpit:1025
+  smtp_from: alertmanager@flashseat.local
+  smtp_require_tls: false   # Mailpit has no TLS; a real SMTP server would
+
+route:
+  receiver: on-call
+  # Ten services going down at once = ONE email per alert name, not ten
+  group_by: [alertname]
+  group_wait: 10s        # wait a bit for related alerts to join the group
+  group_interval: 1m     # new alerts in an existing group: at most one email per minute
+  repeat_interval: 4h    # still firing: remind every 4 hours
+
+receivers:
+  - name: on-call
+    email_configs:
+      - to: oncall@flashseat.local
+        send_resolved: true   # also tell when it's fixed

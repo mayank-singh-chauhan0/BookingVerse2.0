@@ -1,0 +1,41 @@
+/* Global styles: a few design tokens and base elements. Page-specific styles live in each component. */
+:root {
+  --brand: #4f46e5;
+  --text: #111827;
+  --muted: #6b7280;
+  --line: #e5e7eb;
+  --bg: #f9fafb;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+
+body { margin: 0; }
+h1 { margin: .25rem 0 1rem; }
+
+button, .button {
+  display: inline-block;
+  padding: .55rem 1rem;
+  border: 1px solid var(--brand);
+  border-radius: 6px;
+  background: var(--brand);
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: none;
+}
+button.secondary { background: #fff; color: var(--brand); }
+button:disabled { opacity: .5; cursor: not-allowed; }
+
+.card { display: block; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 1rem 1.25rem; }
+.muted { color: var(--muted); }
+.error { color: #b91c1c; }
+.notice { color: #92400e; }
+.back { display: inline-block; margin-bottom: .75rem; color: var(--muted); text-decoration: none; }
+.badge { display: inline-block; padding: .15rem .5rem; border-radius: 999px; background: #eef2ff; color: var(--brand);
+         font-size: .75rem; font-weight: 600; }
+.badge[data-status='CONFIRMED'] { background: #dcfce7; color: #166534; }
+.badge[data-status='FAILED'], .badge[data-status='EXPIRED'], .badge[data-status='CANCELLED'] { background: #fee2e2; color: #991b1b; }
+.banner { background: #fef3c7; border: 1px solid #fde68a; border-radius: 8px; padding: .75rem 1rem;
+          display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.banner.ok { background: #dcfce7; border-color: #bbf7d0; }

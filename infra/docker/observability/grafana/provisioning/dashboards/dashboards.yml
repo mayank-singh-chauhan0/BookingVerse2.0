@@ -1,0 +1,12 @@
+# Loads every dashboard JSON from the mounted folder into a "FlashSeat" folder.
+# Edit a dashboard in the UI, then "Export > Save to file" and overwrite the
+# JSON here to keep the change (provisioned dashboards are reset on restart).
+apiVersion: 1
+
+providers:
+  - name: flashseat
+    folder: FlashSeat
+    type: file
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards

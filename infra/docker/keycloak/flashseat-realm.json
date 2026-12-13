@@ -1,0 +1,92 @@
+{
+  "realm": "flashseat",
+  "displayName": "FlashSeat",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": true,
+  "loginWithEmailAllowed": true,
+  "accessTokenLifespan": 900,
+  "ssoSessionIdleTimeout": 1800,
+  "roles": {
+    "realm": [
+      { "name": "USER", "description": "Can browse events and book tickets" },
+      { "name": "ORGANIZER", "description": "Can create events and shows" },
+      { "name": "ADMIN", "description": "Full access, including venues and admin endpoints" },
+      {
+        "name": "default-roles-flashseat",
+        "description": "Roles every newly registered user gets",
+        "composite": true,
+        "composites": { "realm": ["USER"] }
+      }
+    ]
+  },
+  "defaultRole": { "name": "default-roles-flashseat" },
+  "clients": [
+    {
+      "clientId": "flashseat-frontend",
+      "name": "FlashSeat Angular app",
+      "description": "Browser app. Public client using Authorization Code + PKCE (no secret, since a browser can't keep one).",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["http://localhost:4200/*"],
+      "webOrigins": ["http://localhost:4200"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:4200/*"
+      }
+    },
+    {
+      "clientId": "flashseat-dev",
+      "name": "Developer testing client",
+      "description": "LOCAL DEV ONLY. Allows username/password token requests from scripts, Postman and k6. Never enable this in production.",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true
+    }
+  ],
+  "users": [
+    {
+      "username": "user1",
+      "enabled": true,
+      "email": "user1@flashseat.dev",
+      "emailVerified": true,
+      "firstName": "Test",
+      "lastName": "User",
+      "credentials": [{ "type": "password", "value": "password", "temporary": false }],
+      "realmRoles": ["USER"]
+    },
+    {
+      "username": "user2",
+      "enabled": true,
+      "email": "user2@flashseat.dev",
+      "emailVerified": true,
+      "firstName": "Second",
+      "lastName": "User",
+      "credentials": [{ "type": "password", "value": "password", "temporary": false }],
+      "realmRoles": ["USER"]
+    },
+    {
+      "username": "organizer1",
+      "enabled": true,
+      "email": "organizer1@flashseat.dev",
+      "emailVerified": true,
+      "firstName": "Test",
+      "lastName": "Organizer",
+      "credentials": [{ "type": "password", "value": "password", "temporary": false }],
+      "realmRoles": ["USER", "ORGANIZER"]
+    },
+    {
+      "username": "admin1",
+      "enabled": true,
+      "email": "admin1@flashseat.dev",
+      "emailVerified": true,
+      "firstName": "Test",
+      "lastName": "Admin",
+      "credentials": [{ "type": "password", "value": "password", "temporary": false }],
+      "realmRoles": ["USER", "ORGANIZER", "ADMIN"]
+    }
+  ]
+}

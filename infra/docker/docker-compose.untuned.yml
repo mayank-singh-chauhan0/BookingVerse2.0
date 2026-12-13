@@ -1,0 +1,32 @@
+# ---------------------------------------------------------------------------
+# "Before Stage 8": the services with their old, untuned settings.
+#
+#   scripts\load-test.ps1 up -Untuned        (and "up" without it to go back)
+#
+# Laid over docker-compose.yml so that before/after can be measured again at any
+# time with the same images, instead of trusting an old number.
+# Two fixes are code, not settings, and stay on: the outbox relay empties its
+# backlog in one run, and Kafka listeners use platform threads.
+# ---------------------------------------------------------------------------
+x-untuned: &untuned
+  JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=50"        # the JVM then picks SerialGC here
+  DB_POOL_SIZE: "10"                                  # Hikari's default
+  KAFKA_LISTENER_CONCURRENCY: "1"                     # Spring Kafka's default
+  FLASHSEAT_OUTBOX_POLL_INTERVAL_MS: "200"
+  FLASHSEAT_HTTP_MAX_CONCURRENT_REQUESTS: "100000"    # in practice: no limit
+  SERVER_TOMCAT_ACCEPT_COUNT: "100"                   # Tomcat's default
+  FLASHSEAT_INVENTORY_SEAT_MAP_CACHE_TTL: "0s"        # no seat-map cache
+
+services:
+  api-gateway:
+    environment: *untuned
+  event-catalog-service:
+    environment: *untuned
+  waiting-room-service:
+    environment: *untuned
+  inventory-service:
+    environment: *untuned
+  booking-service:
+    environment: *untuned
+  payment-service:
+    environment: *untuned

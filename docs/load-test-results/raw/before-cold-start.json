@@ -1,0 +1,64 @@
+{
+  "scenario": "flash-sale-spike",
+  "finishedAt": "2026-12-12T12:55:55.800Z",
+  "showId": "d27c2d7c-f8f8-409c-87b3-14fc4b81df08",
+  "users": 1000,
+  "seats": 2000,
+  "rampSeconds": 10,
+  "waitingRoom": false,
+  "requests": 16077,
+  "serverErrors": 6770,
+  "rateLimited": 0,
+  "holdConflicts": 0,
+  "outcomes": {
+    "confirmed": 0,
+    "declined": 0,
+    "sold_out": 0,
+    "gave_up": 330,
+    "stuck": 670,
+    "error": 0
+  },
+  "latencyMs": {
+    "POST /join": null,
+    "GET /status": null,
+    "GET /seats": {
+      "count": 2320,
+      "med": 1402.2794840000001,
+      "p95": 21357.5643651,
+      "p99": 25460.70647123997,
+      "max": 29473.662505
+    },
+    "POST /bookings": {
+      "count": 2320,
+      "med": 2067.1204040000002,
+      "p95": 30000.8910607,
+      "p99": 30001.49684477,
+      "max": 30014.148645
+    },
+    "GET /bookings/id": {
+      "count": 11436,
+      "med": 1487.387979,
+      "p95": 30000.30957175,
+      "p99": 30001.10573485,
+      "max": 30014.719627
+    },
+    "POST /pay": {
+      "count": 1,
+      "med": 250.319371,
+      "p95": 250.319371,
+      "p99": 250.319371,
+      "max": 250.319371
+    }
+  },
+  "customerMs": {
+    "timeInQueue": null,
+    "clickToHold": {
+      "count": 1,
+      "med": 16716,
+      "p95": 16716,
+      "p99": 16716,
+      "max": 16716
+    },
+    "payToConfirmed": null
+  }
+}

@@ -1,0 +1,48 @@
+# ---------------------------------------------------------------------------
+# Grafana data sources, created at startup ("provisioning"): no clicking
+# around after `docker compose up`, and the setup lives in git.
+#
+# The three are LINKED, which is the point of having them in one place:
+#   log line  --traceId-->  its trace in Jaeger
+#   span      --"Logs"-->   the log lines of that trace in Loki
+#
+# "$$" is a literal "$": Grafana would otherwise read ${...} as an
+# environment variable in this file.
+# ---------------------------------------------------------------------------
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    jsonData:
+      derivedFields:
+        # Finds "traceId":"..." in our JSON log lines and turns it into a link
+        - name: TraceID
+          matcherRegex: '"traceId":"(\w+)"'
+          url: "$${__value.raw}"
+          datasourceUid: jaeger
+          urlDisplayLabel: "Open trace in Jaeger"
+
+  - name: Jaeger
+    uid: jaeger
+    type: jaeger
+    access: proxy
+    url: http://jaeger:16686
+    jsonData:
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: "-5m"
+        spanEndTimeShift: "5m"
+        customQuery: true
+        # All log lines, from any service, that carry this trace id
+        query: '{service=~".+"} | traceId="$${__trace.traceId}"'
