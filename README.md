@@ -4,7 +4,7 @@
 
 **Main guarantee:** no seat is ever sold twice and no customer is ever charged twice, even under heavy concurrent load, service crashes or network failures.
 
-![Java](https://img.shields.io/badge/Java-21-orange) ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1-brightgreen) ![Kafka](https://img.shields.io/badge/Apache%20Kafka-event--driven-black) ![Redis](https://img.shields.io/badge/Redis-locks%20%26%20queues-red) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-blue) ![Kubernetes](https://img.shields.io/badge/Kubernetes-k3s%20%2F%20EKS-326ce5)
+![Java](https://img.shields.io/badge/Java-25-orange) ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1-brightgreen) ![Kafka](https://img.shields.io/badge/Apache%20Kafka-event--driven-black) ![Redis](https://img.shields.io/badge/Redis-locks%20%26%20queues-red) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-blue) ![Kubernetes](https://img.shields.io/badge/Kubernetes-k3s%20%2F%20EKS-326ce5)
 
 ---
 
@@ -150,7 +150,7 @@ Services **do not call each other synchronously** during the booking saga. This 
 ### Backend
 | Technology | Purpose |
 |---|---|
-| **Java 21** | Language (records, virtual threads, pattern matching) |
+| **Java 25 LTS** | Language (records, virtual threads, pattern matching) |
 | **Spring Boot 4.1** | Service framework |
 | **Spring Cloud 2025.1** | Release train for Gateway and Circuit Breaker |
 | **Spring Cloud Gateway** | API gateway, routing, rate limiting, auth relay |
@@ -630,7 +630,7 @@ Maven multi-module monorepo:
 ```
 flashseat/
 ├── README.md
-├── pom.xml                          # parent POM: Java 21, Spring Boot BOM, Spring Cloud BOM, Testcontainers BOM
+├── pom.xml                          # parent POM: Java 25, Spring Boot BOM, Spring Cloud BOM, Testcontainers BOM
 ├── scripts/
 │   ├── dev.ps1                      # Windows helper: infra-up, app-up, test, token, whoami, down, reset
 │   └── load-test.ps1                # k6 load tests + the audit that checks the databases afterwards
@@ -785,7 +785,7 @@ inventory-service/
 ## 13. Getting Started (Local Setup)
 
 ### Prerequisites
-- Java 21, Maven 3.9+
+- Java 25 LTS, Maven 3.9+
 - Docker Desktop (8 GB RAM allocated recommended)
 - Node 24 (optional: `dev.ps1 ui-test` / `ui-dev` run Node in Docker)
 - k6 is not needed: the load tests run it in Docker
@@ -1009,7 +1009,7 @@ In Docker the services log one JSON object per line (`logging.structured.format.
 
 ```
 checkout
- → set up JDK 21 (Maven cache)
+ → set up JDK 25 (Maven cache)
  → ./mvnw verify            # unit + Testcontainers integration tests
  → JaCoCo coverage report
  → SonarCloud scan + quality gate

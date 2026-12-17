@@ -93,7 +93,7 @@ public class KafkaRetryConfiguration {
      *
      * <p>What happened: with 6 consumers per topic, booking-service has over 50 listener
      * threads. The Kafka client writes log lines while inside {@code synchronized}
-     * blocks. On Java 21, a virtual thread that has to wait there can't leave its
+     * blocks. On Java 21 through 23, a virtual thread that has to wait there can't leave its
      * carrier thread: it is "pinned". All of them waited for Logback's output lock,
      * all carriers were pinned, and the thread whose turn it was had no carrier
      * left to run on. A deadlock: no listener and no HTTP request moved again.

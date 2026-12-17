@@ -175,7 +175,7 @@ Close your browser and other big programs first, and don't let the laptop go to 
 | First run very slow | Cold JVMs. Warm up first. |
 | Everything is slow, even quiet services | The Docker VM is swapping: too many users for the memory. Use fewer, or give Docker more memory. |
 | Docker doesn't respond any more | `docker desktop restart`, then fewer users. |
-| A service is up but doesn't answer | Take a thread dump. Our image has only a JRE, so borrow a JDK: `docker run --rm --pid container:flashseat-booking-service-1 --user 100:101 eclipse-temurin:21-jdk-alpine jcmd 1 Thread.print` |
+| A service is up but doesn't answer | Take a thread dump. Our image has only a JRE, so borrow a JDK: `docker run --rm --pid container:flashseat-booking-service-1 --user 100:101 eclipse-temurin:25-jdk-alpine jcmd 1 Thread.print` |
 
 ---
 

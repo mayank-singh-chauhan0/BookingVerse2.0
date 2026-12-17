@@ -181,7 +181,7 @@ Imported on first start.
 ### 2.1 One-time setup
 
 1. **Install:**
-   - JDK 21 or newer (e.g. Eclipse Temurin 21 or 25). The POM compiles with `--release 21`, so a newer JDK still produces Java 21 bytecode.
+   - JDK 25 LTS. The POM compiles with `--release 25`, so use this version or newer.
    - No Maven install needed: the project ships the Maven Wrapper (`mvnw.cmd`)
    - Docker Desktop with the WSL2 backend
    - Git

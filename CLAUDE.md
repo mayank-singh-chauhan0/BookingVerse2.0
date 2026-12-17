@@ -19,7 +19,7 @@ A distributed, event-driven ticket booking platform for flash sales (thousands o
 The full design is in `README.md`. It's the source of truth for architecture, Kafka topics, DB schemas, APIs and folder structure.
 
 ## Decisions already made
-- **Stack:** Java 21, Spring Boot 4.1.x, Spring Cloud 2025.1.x, Maven multi-module monorepo. Package root `dev.flashseat`.
+- **Stack:** Java 25 LTS, Spring Boot 4.1.x, Spring Cloud 2025.1.x, Maven multi-module monorepo. Package root `dev.flashseat`.
 - **Spring Boot 4 notes:**
   - Use the renamed starters, e.g. `spring-boot-starter-security-oauth2-resource-server`, `spring-boot-starter-webmvc`.
   - Gateway artifact: `spring-cloud-starter-gateway-server-webflux`. Route properties go under `spring.cloud.gateway.server.webflux.routes`.

@@ -44,7 +44,7 @@ import dev.flashseat.inventory.seat.api.dto.SeatMapResponse;
  *
  * <h2>Why not {@code @Cacheable(sync = true)} with Caffeine?</h2>
  * It keeps other threads waiting INSIDE a {@code synchronized} block while the
- * value loads. On Java 21 a virtual thread blocked there pins its carrier
+ * value loads. On Java 21 through 23, a virtual thread blocked there pins its carrier
  * thread (one per CPU). Sixteen waiting requests would pin all of them, and no
  * other virtual thread could run, including one holding the database connection
  * the loader is waiting for: the service freezes. Waiting on a
